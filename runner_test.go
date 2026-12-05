@@ -14,7 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/iotest"
 	"testing/synctest"
 	"time"
 )
@@ -820,20 +819,22 @@ func testRunnerRestartsEndedO2RReader(t *testing.T, restart bool) {
 	synctest.Test(t, func(t *testing.T) {
 		const base = "http://orchestrator.example"
 		start := make(chan struct{})
-		ended := make(chan struct{})
-		recovered := make(chan struct{})
+		interrupted, failRead := io.Pipe()
+		prefetched := &trackedResponseBody{Reader: strings.NewReader("prefetched")}
 		var auth []string
 		var firstReads atomic.Int32
-		reservations := make(chan SessionEvent, 2)
-		segment := func(seq int, body io.Reader) *http.Response {
+		var recovered atomic.Bool
+		reservations := make(chan string, 2)
+		segment := func(seq int, body io.ReadCloser) *http.Response {
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Lp-Trickle-Seq": {strconv.Itoa(seq)}},
-				Body:       io.NopCloser(body),
+				Body:       body,
 			}
 		}
 		reservation := func(seq int, session string) *http.Response {
-			return segment(seq, strings.NewReader(fmt.Sprintf(`{"event":"reserved","app_id":"app","session":%q}`, session)))
+			body := fmt.Sprintf(`{"event":"reserved","app_id":"app","session":%q}`, session)
+			return segment(seq, io.NopCloser(strings.NewReader(body)))
 		}
 		client := testHTTPDoer(func(req *http.Request) (*http.Response, error) {
 			switch req.URL.Path {
@@ -851,7 +852,7 @@ func testRunnerRestartsEndedO2RReader(t *testing.T, restart bool) {
 					resp.O2R.URL = base + "/new-o2r"
 					resp.HeartbeatSecret = "new-heartbeat"
 				} else if len(auth) == 3 {
-					close(recovered)
+					recovered.Store(true)
 				}
 				body, err := json.Marshal(resp)
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body)))}, err
@@ -864,27 +865,18 @@ func testRunnerRestartsEndedO2RReader(t *testing.T, restart bool) {
 				}
 				return reservation(0, "first"), nil
 			case "/o2r/1":
-				select {
-				case <-ended:
-				case <-req.Context().Done():
-					return nil, req.Context().Err()
-				}
-				select {
-				case <-recovered:
+				if recovered.Load() {
 					return reservation(1, "fresh"), nil
-				default:
 				}
 				if restart {
 					return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
 				}
-				return segment(1, iotest.ErrReader(io.ErrUnexpectedEOF)), nil
+				return segment(1, interrupted), nil
 			case "/new-o2r/0":
 				return reservation(0, "fresh"), nil
 			case "/o2r/2":
-				select {
-				case <-recovered:
-				default:
-					return reservation(2, "prefetched"), nil
+				if !recovered.Load() {
+					return segment(2, prefetched), nil
 				}
 				fallthrough
 			case "/new-o2r/1":
@@ -898,12 +890,13 @@ func testRunnerRestartsEndedO2RReader(t *testing.T, restart bool) {
 			OrchestratorURL: base, BootstrapSecret: "bootstrap", HTTPClient: client,
 			HeartbeatInterval: time.Second, DisableUnregisterOnClose: true,
 			Apps:      []AppOptions{{ID: "app", App: "echo", RunnerURL: "https://runner.example"}},
-			OnReserve: func(event SessionEvent) { reservations <- event },
+			OnReserve: func(event SessionEvent) { reservations <- event.SessionID },
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer runner.Close(t.Context())
+		defer failRead.Close()
 
 		time.Sleep(time.Second)
 		synctest.Wait()
@@ -913,9 +906,9 @@ func testRunnerRestartsEndedO2RReader(t *testing.T, restart bool) {
 		waitReservation := func(want string) {
 			t.Helper()
 			select {
-			case event := <-reservations:
-				if event.SessionID != want {
-					t.Fatalf("reservation = %q, want %q", event.SessionID, want)
+			case got := <-reservations:
+				if got != want {
+					t.Fatalf("reservation = %q, want %q", got, want)
 				}
 			case <-time.After(2 * time.Second):
 				t.Fatalf("no reservation for %q", want)
@@ -923,12 +916,17 @@ func testRunnerRestartsEndedO2RReader(t *testing.T, restart bool) {
 		}
 		close(start)
 		waitReservation("first")
-		close(ended)
+		// Let the next response queue while the current read waits on the pipe.
 		synctest.Wait()
-		waitReservation("fresh")
-		if err := runner.Close(t.Context()); err != nil {
-			t.Fatal(err)
+		if !restart {
+			failRead.CloseWithError(io.ErrUnexpectedEOF)
+			synctest.Wait()
+			if got := prefetched.closed.Load(); got != 1 {
+				t.Fatalf("prefetched body closed %d times, want 1", got)
+			}
 		}
+		waitReservation("fresh")
+		runner.Close(t.Context())
 		if got := runner.ActiveSessionIDs("app"); !reflect.DeepEqual(got, []string{"first", "fresh"}) {
 			t.Fatalf("active sessions = %v", got)
 		}
