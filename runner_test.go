@@ -360,6 +360,7 @@ func TestRunnerRegistrationHeartbeatO2RAndUnregister(t *testing.T) {
 }
 
 func TestRunnerMultiAppHeartbeatsAndSessions(t *testing.T) {
+	const openAPIURL = "https://runner.example/openapi.json"
 	ctx := context.Background()
 	var mu sync.Mutex
 	var payloads []HeartbeatRequest
@@ -397,8 +398,11 @@ func TestRunnerMultiAppHeartbeatsAndSessions(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if rawApps[1]["metadata"] != nil || rawApps[1]["proxy"] != nil {
-			t.Errorf("empty metadata and disabled proxy should be omitted: %s", fields["apps"])
+		if got := string(rawApps[0]["openapi_url"]); got != `"`+openAPIURL+`"` {
+			t.Errorf("openapi_url = %s, want %q", got, openAPIURL)
+		}
+		if rawApps[1]["metadata"] != nil || rawApps[1]["proxy"] != nil || rawApps[1]["openapi_url"] != nil {
+			t.Errorf("empty metadata, disabled proxy, and empty OpenAPI URL should be omitted: %s", fields["apps"])
 		}
 		data, _ := json.Marshal(fields)
 		var payload HeartbeatRequest
@@ -433,8 +437,9 @@ func TestRunnerMultiAppHeartbeatsAndSessions(t *testing.T) {
 		{
 			ID: "explicit", App: "repeated-name", RunnerURL: "https://runner.example/first", Version: "app-v1",
 			Metadata: `{"region":"west"}`, Mode: " persistent ", Proxy: true, Capacity: 3, Status: "not-ready",
-			GPU:       &GPU{ID: "gpu-1", Name: "NVIDIA", VRAMMB: 24576},
-			PriceInfo: PriceInfo{Price: "12.5", Currency: " USD ", Unit: " FIXED "},
+			GPU:        &GPU{ID: "gpu-1", Name: "NVIDIA", VRAMMB: 24576},
+			PriceInfo:  PriceInfo{Price: "12.5", Currency: " USD ", Unit: " FIXED "},
+			OpenAPIURL: openAPIURL,
 		},
 		{App: "repeated-name", RunnerURL: "https://runner.example/second", Version: "app-v2", Mode: ModeSingleShot},
 	}
