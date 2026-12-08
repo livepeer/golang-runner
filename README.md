@@ -9,13 +9,6 @@ next unread segment. Expired segments may be skipped. For a new URL, the reader
 starts from the beginning. If a heartbeat returns 401, the runner retries with
 its bootstrap credential.
 
-## OpenAPI discovery
-
-Set `AppOptions.OpenAPIURL` to an absolute, client-reachable HTTP(S) URL serving
-OpenAPI JSON. Node advertises it in discovery before clients open a session.
-Registration and subsequent heartbeats send nonempty URLs as supplied. `SetApps`
-changes appear in the next heartbeat. Node validates the URL.
-
 ## Development checks
 
 Run the same checks that GitHub Actions runs on pull requests and on `main`.

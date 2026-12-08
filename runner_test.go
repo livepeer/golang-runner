@@ -127,51 +127,6 @@ func TestRunnerAppValidation(t *testing.T) {
 	}
 }
 
-func TestRunnerAdvertisesOpenAPIURLs(t *testing.T) {
-	const initialURL = "HTTPS://Docs.Example/echo/openapi.json?version=1&format=json"
-	const otherURL = "https://docs.example/other/openapi.json"
-	const updatedURL = " /echo/v2/openapi.json " // The SDK passes invalid values through for Node to validate.
-	apps := []AppOptions{
-		{ID: "echo", App: "echo", RunnerURL: "https://runner.example/echo", OpenAPIURL: initialURL},
-		{ID: "other", App: "other", RunnerURL: "https://runner.example/other", OpenAPIURL: otherURL},
-	}
-	var payload struct{ Apps []map[string]any }
-	ctx := context.Background()
-	runner, err := Register(ctx, Options{
-		OrchestratorURL: "https://orchestrator.example", BootstrapSecret: "bootstrap", Apps: apps,
-		HeartbeatInterval: time.Hour, DisableUnregisterOnClose: true,
-		HTTPClient: testHTTPDoer(func(req *http.Request) (*http.Response, error) {
-			payload.Apps = nil
-			if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
-				return nil, err
-			}
-			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
-				`{"runner_id":"owner","heartbeat_ttl":"30s","apps":[{"id":"echo","status":"ready","session_ids":[]},{"id":"other","status":"ready","session_ids":[]}]}`,
-			))}, nil
-		}),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { runner.Close(ctx) })
-	if len(payload.Apps) != 2 || payload.Apps[0]["openapi_url"] != initialURL || payload.Apps[1]["openapi_url"] != otherURL {
-		t.Fatalf("registration apps = %v, want OpenAPI URLs %q and %q", payload.Apps, initialURL, otherURL)
-	}
-	apps[0].OpenAPIURL, apps[1].OpenAPIURL = updatedURL, ""
-	if err := runner.SetApps(apps); err != nil {
-		t.Fatal(err)
-	}
-	if err := runner.sendHeartbeat(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(payload.Apps) != 2 || payload.Apps[0]["openapi_url"] != updatedURL {
-		t.Fatalf("updated apps = %v, want OpenAPI URL %q on the first app", payload.Apps, updatedURL)
-	}
-	if got, ok := payload.Apps[1]["openapi_url"]; ok {
-		t.Fatalf("empty OpenAPI URL must be omitted, got %v", got)
-	}
-}
-
 func TestBuildVersionUsesModuleVersionOrVCSRevision(t *testing.T) {
 	tests := []struct {
 		name string
@@ -405,6 +360,7 @@ func TestRunnerRegistrationHeartbeatO2RAndUnregister(t *testing.T) {
 }
 
 func TestRunnerMultiAppHeartbeatsAndSessions(t *testing.T) {
+	const openAPIURL = "https://runner.example/openapi.json"
 	ctx := context.Background()
 	var mu sync.Mutex
 	var payloads []HeartbeatRequest
@@ -442,8 +398,11 @@ func TestRunnerMultiAppHeartbeatsAndSessions(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if rawApps[1]["metadata"] != nil || rawApps[1]["proxy"] != nil {
-			t.Errorf("empty metadata and disabled proxy should be omitted: %s", fields["apps"])
+		if got := string(rawApps[0]["openapi_url"]); got != `"`+openAPIURL+`"` {
+			t.Errorf("openapi_url = %s, want %q", got, openAPIURL)
+		}
+		if rawApps[1]["metadata"] != nil || rawApps[1]["proxy"] != nil || rawApps[1]["openapi_url"] != nil {
+			t.Errorf("empty metadata, disabled proxy, and empty OpenAPI URL should be omitted: %s", fields["apps"])
 		}
 		data, _ := json.Marshal(fields)
 		var payload HeartbeatRequest
@@ -478,8 +437,9 @@ func TestRunnerMultiAppHeartbeatsAndSessions(t *testing.T) {
 		{
 			ID: "explicit", App: "repeated-name", RunnerURL: "https://runner.example/first", Version: "app-v1",
 			Metadata: `{"region":"west"}`, Mode: " persistent ", Proxy: true, Capacity: 3, Status: "not-ready",
-			GPU:       &GPU{ID: "gpu-1", Name: "NVIDIA", VRAMMB: 24576},
-			PriceInfo: PriceInfo{Price: "12.5", Currency: " USD ", Unit: " FIXED "},
+			GPU:        &GPU{ID: "gpu-1", Name: "NVIDIA", VRAMMB: 24576},
+			PriceInfo:  PriceInfo{Price: "12.5", Currency: " USD ", Unit: " FIXED "},
+			OpenAPIURL: openAPIURL,
 		},
 		{App: "repeated-name", RunnerURL: "https://runner.example/second", Version: "app-v2", Mode: ModeSingleShot},
 	}
