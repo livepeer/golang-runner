@@ -108,19 +108,18 @@ type Callback func(SessionEvent)
 
 // AppOptions configures one app registration owned by a runner.
 type AppOptions struct {
-	ID        string    `json:"id,omitempty"` // Optional; the orchestrator assigns an ID when empty.
-	App       string    `json:"app"`
-	RunnerURL string    `json:"runner_url"`
-	Version   string    `json:"version,omitempty"` // Application version, separate from the runner SDK version.
-	Metadata  string    `json:"metadata,omitempty"`
-	Mode      string    `json:"mode,omitempty"`
-	Proxy     bool      `json:"proxy,omitempty"`
-	Capacity  int       `json:"capacity"`
-	Status    string    `json:"status,omitempty"`
-	GPU       *GPU      `json:"gpu,omitempty"`
-	PriceInfo PriceInfo `json:"price_info"`
-
-	OpenAPIURL string `json:"openapi_url,omitempty"`
+	ID         string    `json:"id,omitempty"` // Optional; the orchestrator assigns an ID when empty.
+	App        string    `json:"app"`
+	RunnerURL  string    `json:"runner_url"`
+	Version    string    `json:"version,omitempty"` // Application version, separate from the runner SDK version.
+	Metadata   string    `json:"metadata,omitempty"`
+	Mode       string    `json:"mode,omitempty"`
+	Proxy      bool      `json:"proxy,omitempty"`
+	Capacity   int       `json:"capacity"`
+	Status     string    `json:"status,omitempty"`
+	GPU        *GPU      `json:"gpu,omitempty"`
+	PriceInfo  PriceInfo `json:"price_info"`
+	OpenAPIURL string    `json:"openapi_url,omitempty"`
 }
 
 type Options struct {
