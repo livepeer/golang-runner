@@ -119,7 +119,7 @@ type AppOptions struct {
 	Status    string    `json:"status,omitempty"`
 	GPU       *GPU      `json:"gpu,omitempty"`
 	PriceInfo PriceInfo `json:"price_info"`
-	// OpenAPIURL is an optional absolute HTTP(S) URL to a client-reachable OpenAPI JSON document.
+
 	OpenAPIURL string `json:"openapi_url,omitempty"`
 }
 
